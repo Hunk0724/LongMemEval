@@ -1,0 +1,87 @@
+====================================================================================================
+CoT 和 CoN Prompt 組成結構對比分析
+====================================================================================================
+
+
+問題 ID: e982271f
+====================================================================================================
+
+====================================================================================================
+CoT Prompt 結構分析
+====================================================================================================
+
+【1. 開頭指示 (Instruction)】
+----------------------------------------------------------------------------------------------------
+I will give you several history chats between you and a user. Please answer the question based on the relevant chat history. Answer the question step by step: first extract all the relevant information, and then reason over the information to get the answer.
+
+【2. History Chats (共 1 個 Sessions)】
+----------------------------------------------------------------------------------------------------
+
+Session 1:
+  日期: 2023/05/28 (Sun) 15:55
+  類型: json_array
+  內容長度: 3123 字符
+  內容預覽: [{'role': 'user', 'content': 'How do Indie music artists in Portland typically promote their work?'}, {'role': 'assistant', 'content': "As an AI language model, I do not have personal experiences, and...
+
+【3. Current Date】
+----------------------------------------------------------------------------------------------------
+2023/05/29 (Mon) 23:58
+
+【4. Question】
+----------------------------------------------------------------------------------------------------
+I was going through our previous chat. Can you remind me of the name of the last venue you recommended in the list of popular venues in Portland for indie music shows?
+
+====================================================================================================
+CoN Prompt 結構分析
+====================================================================================================
+
+【1. 開頭指示 (Instruction)】
+----------------------------------------------------------------------------------------------------
+I will give you several history chats between you and a user. Please answer the question based on the relevant chat history. Answer the question step by step: first extract all the relevant information, and then reason over the information to get the answer.
+
+【2. History Chats (共 1 個 Sessions)】
+----------------------------------------------------------------------------------------------------
+
+Session 1:
+  日期: 2023/05/28 (Sun) 15:55
+  類型: compressed_summary
+  摘要長度: 480 字符
+  摘要內容: Extracted note:
+
+* The user is referring to a previous chat between them and the assistant.
+* The user is asking about the name of the last venue recommended by the assistant from the list of popular venues in Portland for indie music shows.
+
+Relevant information extracted from the chat history:
+
+* The last message from the assistant was: "10. Revolution Hall"
+* This message was sent as a response to the user's question: "Do you have any favorite indie artists from Portland?"
+
+【3. Current Date】
+----------------------------------------------------------------------------------------------------
+2023/05/29 (Mon) 23:58
+
+【4. Question】
+----------------------------------------------------------------------------------------------------
+I was going through our previous chat. Can you remind me of the name of the last venue you recommended in the list of popular venues in Portland for indie music shows?
+
+====================================================================================================
+對比總結
+====================================================================================================
+
+【相同部分】
+1. 開頭指示: 完全相同
+2. Current Date: 完全相同
+3. Question: 完全相同
+
+【不同部分】
+1. History Chats 的 Session Content:
+   - CoT: 包含完整的對話 JSON 數組（原始對話內容）
+   - CoN: 包含壓縮後的 session_summary（JSON 格式，只有摘要）
+
+2. Sessions 數量: CoT=1, CoN=1
+
+【Token 使用對比】
+CoT Prompt Tokens: 825
+CoN Prompt Tokens: 251
+壓縮比: 30.4%
+減少: 69.6%

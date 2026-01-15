@@ -1,0 +1,136 @@
+LongMemEval Online Simulation - 完整檔案清單
+================================================
+
+建立日期: 2025-12-11
+總計: 12 個新檔案
+
+核心 Python 模組 (src/simulation/)
+================================================
+
+1. src/simulation/__init__.py
+   - 套件初始化檔案
+   - 匯出所有核心類別
+
+2. src/simulation/online_session_loader.py (306 行)
+   - OnlineSessionLoader 類別
+   - SessionMetadata 資料類別
+   - 按時間順序 streaming Sessions
+   - 支援問題類型篩選
+   - 包含獨立測試程式
+
+3. src/simulation/probing_trigger.py (226 行)
+   - ProbingTrigger 類別
+   - TriggerDecision 資料類別
+   - 實作不同問題類型的觸發規則
+   - 包含獨立測試程式
+
+4. src/simulation/memory_agent.py (516 行)
+   - MemoryAgent 抽象基類
+   - NaiveRAG 實作 (Baseline A)
+   - LME_SOTA 實作 (Baseline B)
+   - 支援 Embedding + Retrieval + Generation
+   - 包含獨立測試程式
+
+5. src/simulation/metrics_logger.py (308 行)
+   - MetricsLogger 類別
+   - AdaptationLog 資料類別
+   - InferenceLog 資料類別
+   - 支援 CSV 和 JSON 輸出
+   - 自動產生統計摘要
+   - 包含獨立測試程式
+
+6. src/simulation/run_online_simulation.py (468 行)
+   - 主程式
+   - 整合所有核心組件
+   - 完整的 Simulation Loop
+   - GPT-4o Judge 評估
+   - 命令行參數解析
+   - 詳細的進度顯示
+
+7. src/simulation/requirements.txt
+   - 依賴套件清單
+   - 包含版本要求
+
+執行與測試腳本
+================================================
+
+8. run_online_simulation.sh (115 行)
+   - Bash 執行腳本
+   - 支援多種預設配置
+   - 環境變數配置
+   - 友善的使用說明
+
+9. test_online_simulation.sh (41 行)
+   - 組件測試腳本
+   - 驗證所有模組正常運作
+
+說明文件
+================================================
+
+10. src/simulation/README.md (483 行)
+    - 英文說明文件
+    - 架構設計說明
+    - 使用範例
+    - 參數說明
+    - 故障排除
+
+11. ONLINE_SIMULATION_快速入門.md (464 行)
+    - 繁體中文快速入門指南
+    - 安裝與設定步驟
+    - 詳細使用範例
+    - 對比實驗建議
+    - 常見問題解答
+
+12. ONLINE_SIMULATION_實作總結.md (約 500 行)
+    - 實作總結文件
+    - 完成項目清單
+    - 檔案結構說明
+    - 測試建議
+    - 預期輸出範例
+    - 後續擴展建議
+
+總計程式碼與文件
+================================================
+
+Python 程式碼: ~2,300 行
+Bash 腳本: ~156 行
+說明文件: ~1,447 行
+總計: ~3,903 行
+
+核心功能
+================================================
+
+✓ OnlineSessionLoader - 資料載入與 streaming
+✓ ProbingTrigger - 動態觸發評估
+✓ MemoryAgent - 記憶代理 (NaiveRAG + LME_SOTA)
+✓ MetricsLogger - 指標記錄與輸出
+✓ 主程式 - 完整的 Online Simulation Loop
+✓ 執行腳本 - 快速啟動與測試
+✓ 完整文件 - 中英文說明
+
+使用方式
+================================================
+
+1. 安裝依賴:
+   pip install -r src/simulation/requirements.txt
+
+2. 設定 API Key:
+   export OPENAI_API_KEY="your-key"
+
+3. 測試組件:
+   ./test_online_simulation.sh
+
+4. 執行模擬:
+   ./run_online_simulation.sh test          # 快速測試
+   ./run_online_simulation.sh naive_rag     # NaiveRAG baseline
+   ./run_online_simulation.sh lme_sota_icl  # LME_SOTA baseline
+
+5. 查看結果:
+   ls -lh simulation_logs/
+
+詳細說明請參考:
+- 快速入門: ONLINE_SIMULATION_快速入門.md
+- 實作總結: ONLINE_SIMULATION_實作總結.md
+- 技術文件: src/simulation/README.md
+
+================================================

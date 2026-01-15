@@ -1,0 +1,37 @@
+LongMemEval 資源準備總結
+========================
+日期: Thu Dec 11 06:13:22 UTC 2025
+
+1. 數據集
+---------
+✓ longmemeval_oracle.json
+15M	/home/yhchiang/LongMemEval/data/longmemeval_oracle.json
+
+2. 檢索模型
+-----------
+✓ Stella 模型
+133M	/home/yhchiang/LongMemEval/model_cache/dunzhang_stella_en_1.5B_v5
+
+3. Index Expansion 緩存
+------------------------
+✗ Index Expansion 緩存 (未安裝，可選)
+
+4. Ollama 模型
+--------------
+✓ llama3.1:8b-128k
+llama3.1:8b-128k    25208897a959    4.9 GB    35 minutes ago    
+
+5. 推薦配置
+-----------
+使用 Stella 檢索器（效果最好）:
+  RETRIEVER="flat-stella"
+  需要: GPU
+
+6. 下一步
+---------
+運行實驗:
+  ./run_best_rag_experiments.sh
+
+或先測試檢索:
+  ./demo_experiment.sh bm25
+

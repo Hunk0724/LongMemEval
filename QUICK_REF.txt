@@ -1,0 +1,64 @@
+╔══════════════════════════════════════════════════════════════╗
+║              LongMemEval 快速參考                            ║
+╚══════════════════════════════════════════════════════════════╝
+
+🚀 統一腳本：./run_experiment.sh
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+📋 主要參數：
+
+  -d  數據集    s | oracle | m
+  -m  方法      rag | fullhistory
+  -r  檢索器    bm25 | stella | contriever
+  -e  擴展      none | userfact | keyphrase | summ
+  -t  閱讀      direct | cot | con
+  -k  Top-K     數字（預設 50）
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+⚙️  設置環境：
+
+# 創建 .env 文件
+cp .env.example .env
+nano .env  # 填入 OPENAI_API_KEY
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+🎯 您的實驗（對比 RAG vs Full History）：
+
+# 實驗 1: RAG 最佳配置
+./run_experiment.sh -d s -m rag -r stella -e userfact -t con
+
+# 實驗 2: Full History
+./run_experiment.sh -d oracle -m fullhistory -t cot
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+📊 常用配置：
+
+# 論文最佳（Stella + User Fact + CoN）
+./run_experiment.sh -d s -m rag -r stella -e userfact -t con
+
+# 基礎 BM25（不需要 GPU）
+./run_experiment.sh -d oracle -m rag -r bm25 -t cot
+
+# Full History（完整上下文）
+./run_experiment.sh -d oracle -m fullhistory -t cot
+
+# 只運行檢索
+./run_experiment.sh -d s -m rag -r stella --skip-generation
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+📖 查看幫助：
+
+./run_experiment.sh --help
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+📁 結果位置：
+
+generation_logs/[方法]_[檢索器]_[擴展]/[模型]/[閱讀方法]/
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
