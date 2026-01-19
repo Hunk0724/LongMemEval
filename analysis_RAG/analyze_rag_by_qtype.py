@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
 """
-分析三種 RAG 設定在不同問題類型上的表現
+分析 RAG 設定在不同問題類型上的表現（靈活版本）
+可以根據現有的評估結果檔案生成圖表，不需要所有檔案都存在
+
 生成兩個圖表：
 1. 正確率（按問題類型）
 2. 平均 input tokens（按問題類型）
 
-三種設定：
-1. RAG baseline (CoT): rag_stella_none
-2. RAG + UserFact (CoT): rag_stella_userfact_turn
-3. RAG + UserFact (CoN): rag_stella_userfact_turn
+支援的設定：
+- RAG baseline (CoT/CoN)
+- RAG + UserFact (CoT/CoN)
+- Oracle (CoT/CoN)
 """
 
 import json
@@ -33,8 +35,16 @@ def load_question_types(data_file):
     return qtype_map
 
 def load_eval_results(eval_file, qtype_map):
-    """載入評估結果"""
+    """載入評估結果，如果檔案不存在或沒有 autoeval_label 則返回 None"""
+    if not eval_file or eval_file.upper() in ['N/A', 'NA', '-', '']:
+        return None
+    
+    if not os.path.exists(eval_file):
+        print(f"Warning: 檔案不存在: {eval_file}", file=sys.stderr)
+        return None
+    
     results = defaultdict(lambda: {'correct': 0, 'total': 0, 'tokens': []})
+    has_eval_label = False
     
     with open(eval_file, 'r', encoding='utf-8') as f:
         for line in f:
@@ -46,11 +56,13 @@ def load_eval_results(eval_file, qtype_map):
                 qid = entry['question_id']
                 qtype = qtype_map.get(qid, 'unknown')
                 
-                # 正確率
-                is_correct = entry.get('autoeval_label', {}).get('label', False)
-                if is_correct:
-                    results[qtype]['correct'] += 1
-                results[qtype]['total'] += 1
+                # 檢查是否有 autoeval_label
+                if 'autoeval_label' in entry:
+                    has_eval_label = True
+                    is_correct = entry.get('autoeval_label', {}).get('label', False)
+                    if is_correct:
+                        results[qtype]['correct'] += 1
+                    results[qtype]['total'] += 1
                 
                 # Tokens
                 prompt_tokens = entry.get('tokens', {}).get('prompt_token_count', 0)
@@ -59,6 +71,10 @@ def load_eval_results(eval_file, qtype_map):
             except json.JSONDecodeError as e:
                 print(f"Warning: Failed to parse line: {e}", file=sys.stderr)
                 continue
+    
+    if not has_eval_label:
+        print(f"Warning: 檔案沒有 autoeval_label，可能尚未評估: {eval_file}", file=sys.stderr)
+        return None
     
     # 計算平均 tokens
     for qtype in results:
@@ -73,136 +89,209 @@ def load_eval_results(eval_file, qtype_map):
     return results
 
 def main():
-    if len(sys.argv) < 6:
-        print("用法: python3 analyze_rag_by_qtype.py <data_file> <rag_baseline_eval_file> <rag_userfact_cot_eval_file> <rag_userfact_con_eval_file> <oracle_cot_eval_file> <oracle_con_eval_file>")
+    if len(sys.argv) < 2:
+        print("用法: python3 analyze_rag_by_qtype.py <data_file> [eval_file1] [eval_file2] ...")
+        print("")
+        print("參數說明:")
+        print("  data_file: 原始數據集檔案 (例如: data/longmemeval_s_cleaned.json)")
+        print("  eval_file: 評估結果檔案 (.jsonl)，可以有多個")
+        print("            使用 'N/A' 或 '-' 表示該檔案不存在")
+        print("")
+        print("範例:")
+        print("  python3 analyze_rag_by_qtype.py data/longmemeval_s_cleaned.json \\")
+        print("    generation_logs/rag_stella_none_session/.../con/...jsonl \\")
+        print("    generation_logs/fullhistory/.../cot/...jsonl")
+        print("")
+        print("或者使用舊格式（6個檔案，可用 N/A 表示缺失）:")
+        print("  python3 analyze_rag_by_qtype.py <data_file> <rag_baseline> <rag_userfact_cot> <rag_userfact_con> <oracle_cot> <oracle_con>")
         sys.exit(1)
     
     data_file = sys.argv[1]
-    rag_baseline_eval_file = sys.argv[2]  # RAG baseline (CoT)
-    rag_userfact_cot_eval_file = sys.argv[3]  # RAG + UserFact (CoT)
-    rag_userfact_con_eval_file = sys.argv[4]  # RAG + UserFact (CoN)
-    oracle_cot_eval_file = sys.argv[5]  # Oracle (CoT)
-    oracle_con_eval_file = sys.argv[6]  # Oracle (CoN)
     
     # 載入問題類型
     print("載入問題類型...")
     qtype_map = load_question_types(data_file)
     
+    # 定義實驗配置（名稱、標籤、顏色、是否為 Oracle）
+    experiments = []
+    
+    if len(sys.argv) == 7:
+        # 舊格式：6個固定參數
+        exp_configs = [
+            ('rag_baseline', 'RAG Baseline', '#3498db', False),
+            ('rag_userfact_cot', 'RAG+UF+CoT', '#2ecc71', False),
+            ('rag_userfact_con', 'RAG+UF+CoN', '#e74c3c', False),
+            ('oracle_cot', 'Oracle CoT', '#9b59b6', True),
+            ('oracle_con', 'Oracle CoN', '#f39c12', True),
+        ]
+        
+        for i, (key, label, color, is_oracle) in enumerate(exp_configs):
+            eval_file = sys.argv[i + 2] if i + 2 < len(sys.argv) else None
+            experiments.append({
+                'key': key,
+                'label': label,
+                'color': color,
+                'is_oracle': is_oracle,
+                'file': eval_file
+            })
+    else:
+        # 新格式：動態參數，自動推斷實驗類型
+        for i, eval_file in enumerate(sys.argv[2:]):
+            if eval_file.upper() in ['N/A', 'NA', '-', '']:
+                continue
+            
+            # 從檔案路徑推斷實驗類型
+            label = f"Experiment {i+1}"
+            color = plt.cm.tab10(i % 10)
+            is_oracle = 'fullhistory' in eval_file or 'oracle' in eval_file.lower()
+            
+            # 識別粒度（session 或 turn）
+            granularity = ''
+            if '/session/' in eval_file or '_session' in eval_file:
+                granularity = ' (Session)'
+            elif '/turn/' in eval_file or '_turn' in eval_file:
+                granularity = ' (Turn)'
+            
+            # 識別閱讀方法（CoT 或 CoN）
+            reading_method = ''
+            if '/con/' in eval_file or '_con' in eval_file:
+                reading_method = 'CoN'
+            elif '/cot/' in eval_file or '_cot' in eval_file:
+                reading_method = 'CoT'
+            
+            if 'rag' in eval_file.lower():
+                if 'userfact' in eval_file.lower():
+                    if reading_method:
+                        label = f'RAG+UF+{reading_method}{granularity}'
+                    else:
+                        label = f'RAG+UF{granularity}'
+                else:
+                    if reading_method:
+                        label = f'RAG Baseline ({reading_method}){granularity}'
+                    else:
+                        label = f'RAG Baseline{granularity}'
+            elif is_oracle:
+                if reading_method:
+                    label = f'Oracle {reading_method}{granularity}'
+                else:
+                    label = f'Oracle{granularity}'
+            
+            experiments.append({
+                'key': f'exp_{i}',
+                'label': label,
+                'color': color,
+                'is_oracle': is_oracle,
+                'file': eval_file
+            })
+    
     # 載入評估結果
-    print("載入 RAG baseline (CoT) 評估結果...")
-    rag_baseline_results = load_eval_results(rag_baseline_eval_file, qtype_map)
+    all_results = {}
+    for exp in experiments:
+        if exp['file']:
+            print(f"載入 {exp['label']} 評估結果...")
+            results = load_eval_results(exp['file'], qtype_map)
+            if results:
+                all_results[exp['key']] = {
+                    'results': results,
+                    'exp': exp
+                }
+            else:
+                print(f"  跳過 {exp['label']}（檔案不存在或尚未評估）")
     
-    print("載入 RAG + UserFact (CoT) 評估結果...")
-    rag_userfact_cot_results = load_eval_results(rag_userfact_cot_eval_file, qtype_map)
+    if not all_results:
+        print("錯誤: 沒有可用的評估結果檔案！")
+        sys.exit(1)
     
-    print("載入 RAG + UserFact (CoN) 評估結果...")
-    rag_userfact_con_results = load_eval_results(rag_userfact_con_eval_file, qtype_map)
-    
-    print("載入 Oracle (CoT) 評估結果...")
-    oracle_cot_results = load_eval_results(oracle_cot_eval_file, qtype_map)
-    
-    print("載入 Oracle (CoN) 評估結果...")
-    oracle_con_results = load_eval_results(oracle_con_eval_file, qtype_map)
-    
-    # 獲取所有問題類型（按字母順序排序）
-    all_qtypes = sorted(set(
-        list(rag_baseline_results.keys()) + 
-        list(rag_userfact_cot_results.keys()) + 
-        list(rag_userfact_con_results.keys()) +
-        list(oracle_cot_results.keys()) +
-        list(oracle_con_results.keys())
-    ))
+    # 獲取所有問題類型
+    all_qtypes = set()
+    for exp_data in all_results.values():
+        all_qtypes.update(exp_data['results'].keys())
+    all_qtypes = sorted(all_qtypes)
     
     # 計算整體準確率
-    rag_baseline_total_all = sum(rag_baseline_results[qtype]['total'] for qtype in rag_baseline_results)
-    rag_baseline_correct_all = sum(rag_baseline_results[qtype]['correct'] for qtype in rag_baseline_results)
-    rag_baseline_acc_overall = (rag_baseline_correct_all / rag_baseline_total_all * 100) if rag_baseline_total_all > 0 else 0
-    
-    rag_userfact_cot_total_all = sum(rag_userfact_cot_results[qtype]['total'] for qtype in rag_userfact_cot_results)
-    rag_userfact_cot_correct_all = sum(rag_userfact_cot_results[qtype]['correct'] for qtype in rag_userfact_cot_results)
-    rag_userfact_cot_acc_overall = (rag_userfact_cot_correct_all / rag_userfact_cot_total_all * 100) if rag_userfact_cot_total_all > 0 else 0
-    
-    rag_userfact_con_total_all = sum(rag_userfact_con_results[qtype]['total'] for qtype in rag_userfact_con_results)
-    rag_userfact_con_correct_all = sum(rag_userfact_con_results[qtype]['correct'] for qtype in rag_userfact_con_results)
-    rag_userfact_con_acc_overall = (rag_userfact_con_correct_all / rag_userfact_con_total_all * 100) if rag_userfact_con_total_all > 0 else 0
-    
-    oracle_cot_total_all = sum(oracle_cot_results[qtype]['total'] for qtype in oracle_cot_results)
-    oracle_cot_correct_all = sum(oracle_cot_results[qtype]['correct'] for qtype in oracle_cot_results)
-    oracle_cot_acc_overall = (oracle_cot_correct_all / oracle_cot_total_all * 100) if oracle_cot_total_all > 0 else 0
-    
-    oracle_con_total_all = sum(oracle_con_results[qtype]['total'] for qtype in oracle_con_results)
-    oracle_con_correct_all = sum(oracle_con_results[qtype]['correct'] for qtype in oracle_con_results)
-    oracle_con_acc_overall = (oracle_con_correct_all / oracle_con_total_all * 100) if oracle_con_total_all > 0 else 0
+    exp_stats = {}
+    for exp_key, exp_data in all_results.items():
+        results = exp_data['results']
+        total_all = sum(results[qtype]['total'] for qtype in results)
+        correct_all = sum(results[qtype]['correct'] for qtype in results)
+        acc_overall = (correct_all / total_all * 100) if total_all > 0 else 0
+        exp_stats[exp_key] = {
+            'total': total_all,
+            'correct': correct_all,
+            'acc': acc_overall
+        }
     
     # 準備數據
-    rag_baseline_acc = []
-    rag_baseline_counts = []
-    rag_baseline_tokens = []
-    
-    rag_userfact_cot_acc = []
-    rag_userfact_cot_counts = []
-    rag_userfact_cot_tokens = []
-    
-    rag_userfact_con_acc = []
-    rag_userfact_con_counts = []
-    rag_userfact_con_tokens = []
-    
-    oracle_cot_acc = []
-    oracle_cot_counts = []
-    oracle_cot_tokens = []
-    
-    oracle_con_acc = []
-    oracle_con_counts = []
-    oracle_con_tokens = []
-    
-    for qtype in all_qtypes:
-        # RAG baseline
-        baseline_total = rag_baseline_results[qtype]['total']
-        baseline_correct = rag_baseline_results[qtype]['correct']
-        rag_baseline_acc.append((baseline_correct / baseline_total * 100) if baseline_total > 0 else 0)
-        rag_baseline_counts.append(f"{baseline_correct}/{baseline_total}")
-        rag_baseline_tokens.append(rag_baseline_results[qtype]['avg_tokens'])
+    exp_data_list = []
+    for exp_key, exp_data in all_results.items():
+        acc_list = []
+        tokens_list = []
+        counts_list = []
         
-        # RAG + UserFact (CoT)
-        userfact_cot_total = rag_userfact_cot_results[qtype]['total']
-        userfact_cot_correct = rag_userfact_cot_results[qtype]['correct']
-        rag_userfact_cot_acc.append((userfact_cot_correct / userfact_cot_total * 100) if userfact_cot_total > 0 else 0)
-        rag_userfact_cot_counts.append(f"{userfact_cot_correct}/{userfact_cot_total}")
-        rag_userfact_cot_tokens.append(rag_userfact_cot_results[qtype]['avg_tokens'])
+        for qtype in all_qtypes:
+            results = exp_data['results']
+            # 使用 get 方法安全地獲取值，如果不存在則使用默認值
+            qtype_data = results.get(qtype, {'total': 0, 'correct': 0, 'avg_tokens': 0})
+            total = qtype_data.get('total', 0)
+            correct = qtype_data.get('correct', 0)
+            avg_tokens = qtype_data.get('avg_tokens', 0)
+            acc_list.append((correct / total * 100) if total > 0 else 0)
+            tokens_list.append(avg_tokens)
+            counts_list.append(f"{correct}/{total}")
+            # 記錄是否有數據
+            if 'has_data' not in exp_data:
+                exp_data['has_data'] = []
+            exp_data['has_data'].append(total > 0)
         
-        # RAG + UserFact (CoN)
-        userfact_con_total = rag_userfact_con_results[qtype]['total']
-        userfact_con_correct = rag_userfact_con_results[qtype]['correct']
-        rag_userfact_con_acc.append((userfact_con_correct / userfact_con_total * 100) if userfact_con_total > 0 else 0)
-        rag_userfact_con_counts.append(f"{userfact_con_correct}/{userfact_con_total}")
-        rag_userfact_con_tokens.append(rag_userfact_con_results[qtype]['avg_tokens'])
-        
-        # Oracle (CoT)
-        oracle_cot_total = oracle_cot_results[qtype]['total']
-        oracle_cot_correct = oracle_cot_results[qtype]['correct']
-        oracle_cot_acc.append((oracle_cot_correct / oracle_cot_total * 100) if oracle_cot_total > 0 else 0)
-        oracle_cot_counts.append(f"{oracle_cot_correct}/{oracle_cot_total}")
-        oracle_cot_tokens.append(oracle_cot_results[qtype]['avg_tokens'])
-        
-        # Oracle (CoN)
-        oracle_con_total = oracle_con_results[qtype]['total']
-        oracle_con_correct = oracle_con_results[qtype]['correct']
-        oracle_con_acc.append((oracle_con_correct / oracle_con_total * 100) if oracle_con_total > 0 else 0)
-        oracle_con_counts.append(f"{oracle_con_correct}/{oracle_con_total}")
-        oracle_con_tokens.append(oracle_con_results[qtype]['avg_tokens'])
+        exp_data_list.append({
+            'key': exp_key,
+            'exp': exp_data['exp'],
+            'acc': acc_list,
+            'tokens': tokens_list,
+            'counts': counts_list,
+            'stats': exp_stats[exp_key],
+            'has_data': exp_data.get('has_data', [True] * len(all_qtypes))
+        })
     
-    # 創建圖表 - 增加垂直和水平空間
+    # 創建圖表
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(20, 8))
     
     x = np.arange(len(all_qtypes))
-    width = 0.16  # 稍微增加寬度
+    n_exps = len(exp_data_list)
+    width = 0.8 / n_exps if n_exps > 0 else 0.16
+    offset = (n_exps - 1) * width / 2 if n_exps > 1 else 0
     
     # 圖1: 正確率
-    bars1 = ax1.bar(x - 2*width, rag_baseline_acc, width, label=f'RAG Baseline ({rag_baseline_acc_overall:.1f}%)', color='#3498db', alpha=0.8)
-    bars2 = ax1.bar(x - width, rag_userfact_cot_acc, width, label=f'RAG+UF+CoT ({rag_userfact_cot_acc_overall:.1f}%)', color='#2ecc71', alpha=0.8)
-    bars3 = ax1.bar(x, rag_userfact_con_acc, width, label=f'RAG+UF+CoN ({rag_userfact_con_acc_overall:.1f}%)', color='#e74c3c', alpha=0.8)
-    bars4 = ax1.bar(x + width, oracle_cot_acc, width, label=f'Oracle CoT ({oracle_cot_acc_overall:.1f}%)', color='#9b59b6', alpha=0.8, edgecolor='black', linewidth=1.5, hatch='///')
-    bars5 = ax1.bar(x + 2*width, oracle_con_acc, width, label=f'Oracle CoN ({oracle_con_acc_overall:.1f}%)', color='#f39c12', alpha=0.8, edgecolor='black', linewidth=1.5, hatch='///')
+    bars_list = []
+    for i, exp_data in enumerate(exp_data_list):
+        exp = exp_data['exp']
+        x_pos = x - offset + i * width
+        label = f"{exp['label']} ({exp_data['stats']['acc']:.1f}%)"
+        
+        if exp['is_oracle']:
+            bar = ax1.bar(x_pos, exp_data['acc'], width, label=label, 
+                         color=exp['color'], alpha=0.8, 
+                         edgecolor='black', linewidth=1.5, hatch='///')
+        else:
+            bar = ax1.bar(x_pos, exp_data['acc'], width, label=label, 
+                         color=exp['color'], alpha=0.8)
+        bars_list.append(bar)
+        
+        # 添加數字標籤（包括 N/A 標籤）
+        for j, (b, height, has_data) in enumerate(zip(bar, exp_data['acc'], exp_data['has_data'])):
+            if not has_data:
+                # 沒有數據時顯示 N/A
+                ax1.text(b.get_x() + b.get_width()/2., 2,
+                        'N/A',
+                        ha='center', va='bottom', fontsize=7,
+                        style='italic', color='gray',
+                        weight='bold' if exp['is_oracle'] else 'normal')
+            elif height > 0:
+                label_y = height + 1.5 if height > 10 else height + 2
+                ax1.text(b.get_x() + b.get_width()/2., label_y,
+                        f'{height:.1f}',
+                        ha='center', va='bottom', fontsize=7,
+                        weight='bold' if exp['is_oracle'] else 'normal')
     
     ax1.set_xlabel('Question Type', fontsize=13, fontweight='bold')
     ax1.set_ylabel('Accuracy (%)', fontsize=13, fontweight='bold')
@@ -211,44 +300,45 @@ def main():
     ax1.set_xticklabels(all_qtypes, rotation=45, ha='right', fontsize=11)
     ax1.legend(fontsize=9, loc='upper left', ncol=2, framealpha=0.9)
     ax1.grid(axis='y', alpha=0.3, linestyle='--')
-    ax1.set_ylim([0, 120])  # 增加上限以容納標籤
+    ax1.set_ylim([0, 120])
     
-    # 在標題上方添加整體準確率信息
-    overall_text = (f'Overall: Baseline {rag_baseline_acc_overall:.1f}% | RAG+UF+CoT {rag_userfact_cot_acc_overall:.1f}% | '
-                   f'RAG+UF+CoN {rag_userfact_con_acc_overall:.1f}% | Oracle CoT {oracle_cot_acc_overall:.1f}% | Oracle CoN {oracle_con_acc_overall:.1f}%')
-    ax1.text(0.5, 1.03, overall_text, transform=ax1.transAxes, 
+    # 添加整體準確率信息
+    overall_text = ' | '.join([f"{exp_data['exp']['label']} {exp_data['stats']['acc']:.1f}%" 
+                               for exp_data in exp_data_list])
+    ax1.text(0.5, 1.03, f'Overall: {overall_text}', transform=ax1.transAxes, 
             ha='center', va='bottom', fontsize=9, 
             bbox=dict(boxstyle='round', facecolor='wheat', alpha=0.6))
     
-    # 在長條圖上添加數字標籤 - 使用旋轉和更小的字體
-    for i, (bar1, bar2, bar3, bar4, bar5) in enumerate(zip(bars1, bars2, bars3, bars4, bars5)):
-        heights = [bar1.get_height(), bar2.get_height(), bar3.get_height(), 
-                  bar4.get_height(), bar5.get_height()]
-        bars = [bar1, bar2, bar3, bar4, bar5]
-        
-        for j, (bar, height) in enumerate(zip(bars, heights)):
-            if height > 0:
-                # 對於較高的柱子使用不同的標籤位置
-                if height > 10:
-                    label_y = height + 1.5
-                    va_pos = 'bottom'
-                else:
-                    label_y = height + 2
-                    va_pos = 'bottom'
-                
-                # Oracle 使用粗體
-                is_oracle = (j >= 3)
-                ax1.text(bar.get_x() + bar.get_width()/2., label_y,
-                        f'{height:.1f}',
-                        ha='center', va=va_pos, fontsize=7,
-                        rotation=0, weight='bold' if is_oracle else 'normal')
-    
     # 圖2: 平均 tokens
-    bars6 = ax2.bar(x - 2*width, rag_baseline_tokens, width, label='RAG Baseline', color='#3498db', alpha=0.8)
-    bars7 = ax2.bar(x - width, rag_userfact_cot_tokens, width, label='RAG+UF+CoT', color='#2ecc71', alpha=0.8)
-    bars8 = ax2.bar(x, rag_userfact_con_tokens, width, label='RAG+UF+CoN', color='#e74c3c', alpha=0.8)
-    bars9 = ax2.bar(x + width, oracle_cot_tokens, width, label='Oracle CoT', color='#9b59b6', alpha=0.8, edgecolor='black', linewidth=1.5, hatch='///')
-    bars10 = ax2.bar(x + 2*width, oracle_con_tokens, width, label='Oracle CoN', color='#f39c12', alpha=0.8, edgecolor='black', linewidth=1.5, hatch='///')
+    bars_list2 = []
+    for i, exp_data in enumerate(exp_data_list):
+        exp = exp_data['exp']
+        x_pos = x - offset + i * width
+        
+        if exp['is_oracle']:
+            bar = ax2.bar(x_pos, exp_data['tokens'], width, label=exp['label'], 
+                         color=exp['color'], alpha=0.8, 
+                         edgecolor='black', linewidth=1.5, hatch='///')
+        else:
+            bar = ax2.bar(x_pos, exp_data['tokens'], width, label=exp['label'], 
+                         color=exp['color'], alpha=0.8)
+        bars_list2.append(bar)
+        
+        # 添加數字標籤（包括 N/A 標籤）
+        max_token = max(max(tokens) for tokens in [exp_data['tokens'] for exp_data in exp_data_list] if tokens)
+        for j, (b, height, has_data) in enumerate(zip(bar, exp_data['tokens'], exp_data['has_data'])):
+            if not has_data:
+                # 沒有數據時顯示 N/A
+                ax2.text(b.get_x() + b.get_width()/2., max_token * 0.02,
+                        'N/A',
+                        ha='center', va='bottom', fontsize=7,
+                        style='italic', color='gray',
+                        weight='bold' if exp['is_oracle'] else 'normal')
+            elif height > 0:
+                ax2.text(b.get_x() + b.get_width()/2., height + max_token * 0.01,
+                        f'{height:.0f}',
+                        ha='center', va='bottom', fontsize=7,
+                        weight='bold' if exp['is_oracle'] else 'normal')
     
     ax2.set_xlabel('Question Type', fontsize=13, fontweight='bold')
     ax2.set_ylabel('Average Input Tokens', fontsize=13, fontweight='bold')
@@ -258,24 +348,8 @@ def main():
     ax2.legend(fontsize=9, loc='upper left', ncol=2, framealpha=0.9)
     ax2.grid(axis='y', alpha=0.3, linestyle='--')
     
-    # 為 tokens 圖表設置更高的上限
-    max_token = max(max(rag_baseline_tokens), max(rag_userfact_cot_tokens), max(rag_userfact_con_tokens),
-                   max(oracle_cot_tokens), max(oracle_con_tokens))
+    max_token = max(max(tokens) for tokens in [exp_data['tokens'] for exp_data in exp_data_list] if tokens)
     ax2.set_ylim([0, max_token * 1.15])
-    
-    # 在長條圖上添加數字標籤
-    for i, (bar6, bar7, bar8, bar9, bar10) in enumerate(zip(bars6, bars7, bars8, bars9, bars10)):
-        heights = [bar6.get_height(), bar7.get_height(), bar8.get_height(), 
-                  bar9.get_height(), bar10.get_height()]
-        bars = [bar6, bar7, bar8, bar9, bar10]
-        
-        for j, (bar, height) in enumerate(zip(bars, heights)):
-            if height > 0:
-                is_oracle = (j >= 3)
-                ax2.text(bar.get_x() + bar.get_width()/2., height + max_token * 0.01,
-                        f'{height:.0f}',
-                        ha='center', va='bottom', fontsize=7,
-                        weight='bold' if is_oracle else 'normal')
     
     plt.tight_layout()
     
@@ -290,42 +364,31 @@ def main():
     print("統計摘要")
     print("="*100)
     print(f"\n整體準確率:")
-    print(f"  RAG Baseline: {rag_baseline_acc_overall:.1f}% ({rag_baseline_correct_all}/{rag_baseline_total_all})")
-    print(f"  RAG + UserFact + CoT: {rag_userfact_cot_acc_overall:.1f}% ({rag_userfact_cot_correct_all}/{rag_userfact_cot_total_all})")
-    print(f"  RAG + UserFact + CoN: {rag_userfact_con_acc_overall:.1f}% ({rag_userfact_con_correct_all}/{rag_userfact_con_total_all})")
-    print(f"  Oracle CoT: {oracle_cot_acc_overall:.1f}% ({oracle_cot_correct_all}/{oracle_cot_total_all})")
-    print(f"  Oracle CoN: {oracle_con_acc_overall:.1f}% ({oracle_con_correct_all}/{oracle_con_total_all})")
-    print(f"\n  差異 (相對於 Baseline):")
-    print(f"    RAG+UserFact+CoT: {rag_userfact_cot_acc_overall - rag_baseline_acc_overall:+.1f}%")
-    print(f"    RAG+UserFact+CoN: {rag_userfact_con_acc_overall - rag_baseline_acc_overall:+.1f}%")
-    print(f"    Oracle CoT: {oracle_cot_acc_overall - rag_baseline_acc_overall:+.1f}%")
-    print(f"    Oracle CoN: {oracle_con_acc_overall - rag_baseline_acc_overall:+.1f}%")
+    for exp_data in exp_data_list:
+        stats = exp_data['stats']
+        print(f"  {exp_data['exp']['label']}: {stats['acc']:.1f}% ({stats['correct']}/{stats['total']})")
+    
     print("\n" + "-"*100)
-    print(f"{'Question Type':<25} {'Baseline':<12} {'+UF+CoT':<12} {'+UF+CoN':<12} {'Oracle CoT':<12} {'Oracle CoN':<12}")
+    header = f"{'Question Type':<25}"
+    for exp_data in exp_data_list:
+        header += f" {exp_data['exp']['label']:<20}"
+    print(header)
     print("-"*100)
     
-    for qtype in all_qtypes:
-        baseline_total = rag_baseline_results[qtype]['total']
-        baseline_correct = rag_baseline_results[qtype]['correct']
-        baseline_acc_val = (baseline_correct / baseline_total * 100) if baseline_total > 0 else 0
-        
-        userfact_cot_total = rag_userfact_cot_results[qtype]['total']
-        userfact_cot_correct = rag_userfact_cot_results[qtype]['correct']
-        userfact_cot_acc_val = (userfact_cot_correct / userfact_cot_total * 100) if userfact_cot_total > 0 else 0
-        
-        userfact_con_total = rag_userfact_con_results[qtype]['total']
-        userfact_con_correct = rag_userfact_con_results[qtype]['correct']
-        userfact_con_acc_val = (userfact_con_correct / userfact_con_total * 100) if userfact_con_total > 0 else 0
-        
-        oracle_cot_total = oracle_cot_results[qtype]['total']
-        oracle_cot_correct = oracle_cot_results[qtype]['correct']
-        oracle_cot_acc_val = (oracle_cot_correct / oracle_cot_total * 100) if oracle_cot_total > 0 else 0
-        
-        oracle_con_total = oracle_con_results[qtype]['total']
-        oracle_con_correct = oracle_con_results[qtype]['correct']
-        oracle_con_acc_val = (oracle_con_correct / oracle_con_total * 100) if oracle_con_total > 0 else 0
-        
-        print(f"{qtype:<25} {baseline_acc_val:>6.1f}%  {userfact_cot_acc_val:>6.1f}%  {userfact_con_acc_val:>6.1f}%  {oracle_cot_acc_val:>6.1f}%  {oracle_con_acc_val:>6.1f}%")
+    for qtype_idx, qtype in enumerate(all_qtypes):
+        row = f"{qtype:<25}"
+        for exp_data in exp_data_list:
+            results = all_results[exp_data['key']]['results']
+            qtype_data = results.get(qtype, {'total': 0, 'correct': 0})
+            total = qtype_data.get('total', 0)
+            correct = qtype_data.get('correct', 0)
+            has_data = exp_data['has_data'][qtype_idx]
+            if not has_data:
+                row += f" {'N/A':>6}"
+            else:
+                acc_val = (correct / total * 100) if total > 0 else 0
+                row += f" {acc_val:>6.1f}%"
+        print(row)
 
 if __name__ == '__main__':
     main()

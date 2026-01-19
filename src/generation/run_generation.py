@@ -33,6 +33,8 @@ def parse_args():
     parser.add_argument('--useronly', type=str, required=True, choices=['true', 'false'])
     parser.add_argument('--cot', type=str, required=True, choices=['true', 'false'])
     parser.add_argument('--con', type=str, required=False, choices=['true', 'false'], default='false')
+    parser.add_argument('--con_prompt_file', type=str, default=None,
+                       help='CoN prompt 檔案路徑（可選，如果不提供則使用默認 prompt）')
 
     # user fact expansion
     parser.add_argument('--merge_key_expansion_into_value', type=str, choices=['merge', 'replace', 'none'], default='none')     # merge key expansion into value
@@ -46,7 +48,7 @@ def check_args(args):
     print(args)
 
 
-def prepare_prompt(entry, retriever_type, topk_context: int, useronly: bool, history_format: str, cot: bool, tokenizer, tokenizer_backend, max_retrieval_length, merge_key_expansion_into_value, con=False, con_model=None):    
+def prepare_prompt(entry, retriever_type, topk_context: int, useronly: bool, history_format: str, cot: bool, tokenizer, tokenizer_backend, max_retrieval_length, merge_key_expansion_into_value, con=False, con_model=None, con_prompt_file=None):    
     if retriever_type == 'no-retrieval':
         answer_prompt_template = '{}'
         if cot:
@@ -195,6 +197,18 @@ def prepare_prompt(entry, retriever_type, topk_context: int, useronly: bool, his
 
     # optional: if CoN is specified, add an information extraction process before feeding into the model
     if con:
+        # 讀取 CoN prompt（如果提供了文件，否則使用默認 prompt）
+        if con_prompt_file and os.path.exists(con_prompt_file):
+            with open(con_prompt_file, 'r', encoding='utf-8') as f:
+                con_prompt_template = f.read().strip()
+            # 確保 prompt 模板包含必要的佔位符
+            if '{' not in con_prompt_template or '}' not in con_prompt_template:
+                # 如果沒有佔位符，使用默認格式
+                con_prompt = "I will give you a chat history between you and a user, as well as a question from the user. Write reading notes to extract all the relevant user information relevant to answering the answer. If no relevant information is found, just output \"empty\". \n\n\nChat History:\nSession Date: {}\nSession Content:\n{}\n\nQuestion Date: {}\nQuestion: {}\nExtracted note (information relevant to answering the question):"
+            else:
+                con_prompt = con_prompt_template
+        else:
+            # 使用默認 CoN prompt
         con_prompt = "I will give you a chat history between you and a user, as well as a question from the user. Write reading notes to extract all the relevant user information relevant to answering the answer. If no relevant information is found, just output \"empty\". \n\n\nChat History:\nSession Date: {}\nSession Content:\n{}\n\nQuestion Date: {}\nQuestion: {}\nExtracted note (information relevant to answering the question):"
         retrieved_chunks_with_notes = []
         for i, cur_item in enumerate(retrieved_chunks):
@@ -213,8 +227,17 @@ def prepare_prompt(entry, retriever_type, topk_context: int, useronly: bool, his
                 'temperature': 0,
                 'max_tokens': 500,
             }
+            try:
+                client = openai.OpenAI(
+                    api_key=openai.api_key,
+                    base_url=openai.api_base,
+                    organization=openai.organization
+                )
+                completion = client.chat.completions.create(**kwargs)
+                cur_note = completion.choices[0].message.content.strip()
+            except AttributeError:
             completion = chat_completions_with_backoff(**kwargs) 
-            cur_note = completion.choices[0].message['content'].strip()
+                cur_note = completion['choices'][0]['message']['content'].strip()
             chunk_entry_con = {'session_summary': cur_note}
 
             if merge_key_expansion_into_value == 'merge':
@@ -424,7 +447,7 @@ def main(args):
                                     args.history_format, args.cot=='true', 
                                     tokenizer=tokenizer, tokenizer_backend=tokenizer_backend, max_retrieval_length=max_retrieval_length,
                                     merge_key_expansion_into_value=args.merge_key_expansion_into_value,
-                                    con=True, con_model=args.model_name)
+                                    con=True, con_model=args.model_name, con_prompt_file=args.con_prompt_file)
         else:
             prompt = prepare_prompt(entry, args.retriever_type, args.topk_context, args.useronly=='true',
                                     args.history_format, args.cot=='true', 
@@ -443,13 +466,32 @@ def main(args):
                 'temperature': 0,
                 'max_tokens': gen_length,
             }
+            try:
+                # Try OpenAI 1.x syntax first
+                client = openai.OpenAI(
+                    api_key=openai.api_key,
+                    base_url=openai.api_base,
+                    organization=openai.organization
+                )
+                completion = client.chat.completions.create(**kwargs)
+            except AttributeError:
+                 # Fallback to OpenAI 0.28.x syntax
             completion = chat_completions_with_backoff(**kwargs) 
-            answer = completion.choices[0].message['content'].strip()
 
-            # 提取 tokens 資訊
-            prompt_tokens = completion.usage.get('prompt_tokens', 0)
-            completion_tokens = completion.usage.get('completion_tokens', 0)
-            total_tokens = completion.usage.get('total_tokens', prompt_tokens + completion_tokens)
+            # Handle response structure differences
+            if hasattr(completion, 'choices'):
+                # 1.x response object
+                answer = completion.choices[0].message.content.strip()
+                prompt_tokens = completion.usage.prompt_tokens
+                completion_tokens = completion.usage.completion_tokens
+                total_tokens = completion.usage.total_tokens
+            else:
+                 # 0.28.x dict response
+                 answer = completion['choices'][0]['message']['content'].strip()
+                 prompt_tokens = completion['usage'].get('prompt_tokens', 0)
+                 completion_tokens = completion['usage'].get('completion_tokens', 0)
+                 total_tokens = completion['usage'].get('total_tokens', prompt_tokens + completion_tokens)
+
             
             # 計算 prompt 的實際 token 長度（用於分析文本長度）
             if tokenizer_backend == 'openai':

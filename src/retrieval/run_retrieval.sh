@@ -13,6 +13,7 @@ index_expansion_join_mode=${5:-"none"}   # separate split-separate merge replace
 index_expansion_cache=${6:-"none"}
 aux_model_alias=${7:-"none"}
 outfile_prefix=${8:-"none"}
+useronly=${9:-"true"}  # 預設只索引 user turn
 
 declare -A model_zoo
 model_zoo["none"]="none"
@@ -44,5 +45,6 @@ python3 run_retrieval.py \
        --index_expansion_result_cache ${index_expansion_cache} \
        --out_dir ${out_dir} \
        --outfile_prefix ${outfile_prefix} \
-       --cache_dir ${cache_dir}
+       --cache_dir ${cache_dir} \
+       --useronly ${useronly}
        

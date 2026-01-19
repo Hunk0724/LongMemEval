@@ -35,6 +35,8 @@ def parse_args():
     parser.add_argument('--index_expansion_result_cache', type=str, default=None)
     parser.add_argument('--index_expansion_result_join_mode', type=str, default='none', 
                         choices=['separate', 'split-separate', 'merge', 'split-merge', 'replace', 'split-replace', 'none'])
+    parser.add_argument('--useronly', type=lambda x: (str(x).lower() == 'true'), default=True,
+                        help='If True, only index user turns. If False, index both user and assistant turns.')
     return parser.parse_args()
 
 
@@ -61,7 +63,17 @@ def get_outfile_prefix(args):
 class DenseRetrievalMaster:
     def __init__(self, args, gpu_id):
         self.args = args
-        self.device = torch.device('cuda', gpu_id)
+        
+        # 檢查是否強制使用 CPU (透過環境變數)
+        force_cpu = os.environ.get('FORCE_CPU_RETRIEVAL', '0') == '1'
+        
+        # 自動偵測設備：如果有 GPU 且 gpu_id 有效且未強制 CPU，則使用 cuda；否則使用 cpu
+        if not force_cpu and torch.cuda.is_available() and gpu_id >= 0:
+            self.device = torch.device('cuda', gpu_id)
+        else:
+            self.device = torch.device('cpu')
+            
+        print(f'Initializing DenseRetrievalMaster with device: {self.device}')
         # print('Initializing DenseRetrievalMaster with device', self.device)
         self.prepare_retriever()
 
@@ -81,9 +93,11 @@ class DenseRetrievalMaster:
             model.eval()
             tokenizer = AutoTokenizer.from_pretrained(model_dir, trust_remote_code=True)
             vector_linear = torch.nn.Linear(in_features=model.config.hidden_size, out_features=vector_dim).to(self.device)
+            # 根據當前設備決定 map_location
+            map_location = self.device if self.device.type == 'cpu' else None
             vector_linear_dict = {
                 k.replace("linear.", ""): v for k, v in
-                torch.load(os.path.join(model_dir, f"{vector_linear_directory}/pytorch_model.bin")).items()
+                torch.load(os.path.join(model_dir, f"{vector_linear_directory}/pytorch_model.bin"), map_location=map_location).items()
             }
             vector_linear.load_state_dict(vector_linear_dict)
             vector_linear.to(self.device)
@@ -192,11 +206,31 @@ class DenseRetrievalMaster:
             raise NotImplementedError
 
 
-def process_item_flat_index(data, granularity, sess_id, timestamp):
+def process_item_flat_index(data, granularity, sess_id, timestamp, useronly=True):
+    """
+    Process a session item to create corpus entries.
+    
+    Args:
+        data: List of turns in the session
+        granularity: 'session' or 'turn'
+        sess_id: Session ID
+        timestamp: Session timestamp
+        useronly: If True, only index user turns. If False, index both user and assistant turns.
+    
+    Returns:
+        corpus: List of text strings to index
+        ids: List of document IDs corresponding to corpus entries
+        timestamps: List of timestamps corresponding to corpus entries
+    """
     corpus = []
 
     if granularity == 'session':
-        text = ' '.join([interact['content'] for interact in data if interact['role'] == 'user'])
+        if useronly:
+            # Only join user turns (original behavior)
+            text = ' '.join([interact['content'] for interact in data if interact['role'] == 'user'])
+        else:
+            # Join both user and assistant turns
+            text = ' '.join([interact['content'] for interact in data])
         corpus.append(text)
         ids = [sess_id]
         if 'answer' in sess_id and all([not turn['has_answer'] for turn in [x for x in data if x['role'] == 'user']]):
@@ -204,18 +238,47 @@ def process_item_flat_index(data, granularity, sess_id, timestamp):
     elif granularity == 'turn':
         ids = []
         for i_turn, turn in enumerate(data):
-            if turn['role'] == 'user':
-                corpus.append(turn['content'])
-                if 'answer' not in sess_id:
-                    ids.append(sess_id + '_' + str(i_turn+1))
-                else:
-                    assert 'has_answer' in turn
-                    assert turn['has_answer'] in [True, False]
-                    if turn['has_answer']:
+            if useronly:
+                # Only index user turns (original behavior)
+                if turn['role'] == 'user':
+                    corpus.append(turn['content'])
+                    if 'answer' not in sess_id:
                         ids.append(sess_id + '_' + str(i_turn+1))
                     else:
-                        ids.append((sess_id + '_' + str(i_turn+1)).replace('answer', 'noans'))
-                        assert 'answer' not in ids[-1]
+                        assert 'has_answer' in turn
+                        assert turn['has_answer'] in [True, False]
+                        if turn['has_answer']:
+                            ids.append(sess_id + '_' + str(i_turn+1))
+                        else:
+                            ids.append((sess_id + '_' + str(i_turn+1)).replace('answer', 'noans'))
+                            assert 'answer' not in ids[-1]
+            else:
+                # Index both user and assistant turns
+                corpus.append(turn['content'])
+                # For assistant turns, we need to handle the ID generation
+                if 'answer' not in sess_id:
+                    ids.append(sess_id + '_' + str(i_turn+1) + '_' + turn['role'])
+                else:
+                    # For answer sessions, check if this turn has answer
+                    if turn['role'] == 'user':
+                        assert 'has_answer' in turn
+                        assert turn['has_answer'] in [True, False]
+                        if turn['has_answer']:
+                            ids.append(sess_id + '_' + str(i_turn+1) + '_user')
+                        else:
+                            ids.append((sess_id + '_' + str(i_turn+1) + '_user').replace('answer', 'noans'))
+                    else:
+                        # Assistant turn: check if corresponding user turn has answer
+                        # Find the previous user turn in this session
+                        prev_user_has_answer = False
+                        for prev_turn in data[:i_turn]:
+                            if prev_turn['role'] == 'user' and 'has_answer' in prev_turn:
+                                prev_user_has_answer = prev_turn['has_answer']
+                                break
+                        if prev_user_has_answer:
+                            ids.append(sess_id + '_' + str(i_turn+1) + '_assistant')
+                        else:
+                            ids.append((sess_id + '_' + str(i_turn+1) + '_assistant').replace('answer', 'noans'))
     else:
         raise NotImplementedError
     
@@ -234,7 +297,7 @@ def batch_get_retrieved_context_and_eval(entry_list, args, index_expansion_resul
         # step 1: prepare corpus index (with potential index expansion)
         corpus, corpus_ids, corpus_timestamps = [], [], []
         for cur_sess_id, sess_entry, ts in zip(entry['haystack_session_ids'], entry['haystack_sessions'], entry['haystack_dates']):
-            cur_items, cur_ids, cur_ts = process_item_flat_index(sess_entry, args.granularity, cur_sess_id, ts)
+            cur_items, cur_ids, cur_ts = process_item_flat_index(sess_entry, args.granularity, cur_sess_id, ts, useronly=args.useronly)
             corpus += cur_items
             corpus_ids += cur_ids
             corpus_timestamps += cur_ts
@@ -252,6 +315,7 @@ def batch_get_retrieved_context_and_eval(entry_list, args, index_expansion_resul
                 elif 'turn' in args.index_expansion_method:
                     for cur_sess_id, sess_entry, ts in zip(entry['haystack_session_ids'], entry['haystack_sessions'], entry['haystack_dates']):
                         for cur_turn_id, cur_turn_content in enumerate(sess_entry):
+                            # Only expand user turns (index expansion is typically for user turns)
                             if cur_turn_content['role'] == 'user':
                                 cur_item_expansions = fetch_expansion_from_cache(index_expansion_result_cache, cur_sess_id + f'_{cur_turn_id+1}')
                                 corpus, corpus_ids, corpus_timestamps = resolve_expansion(args.index_expansion_method, args.index_expansion_result_join_mode,
@@ -330,6 +394,8 @@ def main(args):
     check_args(args)
     
     outfile_prefix = get_outfile_prefix(args)
+    # 確保輸出目錄存在
+    os.makedirs(args.out_dir, exist_ok=True)
     out_file = args.out_dir + '/' + outfile_prefix + '_retrievallog_{}_{}'.format(args.granularity, args.retriever)
     # log_file = out_file + '.log'
     # log_f, out_f = open(log_file, 'w'), open(out_file, 'w')
@@ -348,6 +414,8 @@ def main(args):
     
     # multiprocessing
     num_processes = torch.cuda.device_count()
+    if num_processes == 0:
+        num_processes = 1  # Fallback to 1 process if no GPU is visible
     if 'bm25' in args.retriever:
         num_processes = 10
     print('Setting num processes = {} with retriever {}'.format(num_processes, args.retriever))
